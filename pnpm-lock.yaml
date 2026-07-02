@@ -99,9 +99,6 @@ importers:
       '@ungate/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      cloudflared:
-        specifier: ~0.7.1
-        version: 0.7.1
       tar:
         specifier: ~6.2.1
         version: 6.2.1
@@ -288,10 +285,6 @@ importers:
         version: 5.7.3
 
   scripts:
-    dependencies:
-      cloudflared:
-        specifier: ~0.7.1
-        version: 0.7.1
     devDependencies:
       '@types/node':
         specifier: ~22.15.35
@@ -2545,10 +2538,6 @@ packages:
 
   ci-info@2.0.0:
     resolution: {integrity: sha512-5tK7EtrZ0N+OLFMthtqOj4fI2Jeb88C4CAZPu25LDVUgXJ0A3Js4PMGqrn0JU1W0Mh1/Z8wZzYPxqUrXeBboCQ==}
-
-  cloudflared@0.7.1:
-    resolution: {integrity: sha512-jJn1Gu9Tf4qnIu8tfiHZ25Hs8rNcRYSVf8zAd97wvYdOCzftm1CTs1S/RPhijjGi8gUT1p9yzfDi9zYlU/0RwA==}
-    hasBin: true
 
   clsx@2.1.1:
     resolution: {integrity: sha512-eYm0QWBtUrBWZWG0d386OGAw16Z995PiOVo2B7bjWSbHedGl5e0ZWaq65kOGgUSNesEIDkB9ISbTg/JK9dhCZA==}
@@ -7180,8 +7169,6 @@ snapshots:
   chownr@2.0.0: {}
 
   ci-info@2.0.0: {}
-
-  cloudflared@0.7.1: {}
 
   clsx@2.1.1: {}
 

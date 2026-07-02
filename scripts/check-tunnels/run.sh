@@ -1,18 +1,18 @@
 #!/bin/sh
-# Shows active cloudflared tunnel processes
+# Shows active Tailscale Funnel configuration
 
-pids=$(pgrep -x cloudflared 2>/dev/null)
-
-if [ -z "$pids" ]; then
-	echo "No active tunnels"
+if ! command -v tailscale >/dev/null 2>&1; then
+	echo "tailscale CLI not found"
 	exit 0
 fi
 
-count=$(echo "$pids" | wc -l | tr -d ' ')
-echo "Active tunnels: $count"
-echo
+tailscale funnel status
 
-for pid in $pids; do
-	url=$(lsof -p "$pid" -a -i TCP 2>/dev/null | awk 'NR>1 {print $9}' | head -1)
-	echo "  PID $pid  ${url:-<no tcp info>}"
-done
+pids=$(pgrep -f "tailscale funnel" 2>/dev/null)
+if [ -n "$pids" ]; then
+	echo
+	echo "Foreground funnel processes:"
+	for pid in $pids; do
+		echo "  PID $pid"
+	done
+fi

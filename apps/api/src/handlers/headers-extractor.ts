@@ -32,9 +32,8 @@ export class HeadersExtractor {
 		console.log(`   User-Agent: ${get('user-agent')}`);
 		console.log(`   Origin: ${get('origin')}`);
 		console.log(`   Referer: ${get('referer')}`);
-		console.log(`   CF-Ray: ${get('cf-ray')}`);
-		console.log(`   CF-Connecting-IP: ${get('cf-connecting-ip')} (Cursor backend server)`);
-		console.log(`   X-Forwarded-For: ${get('x-forwarded-for')}`);
+		console.log(`   X-Forwarded-Proto: ${get('x-forwarded-proto')}`);
+		console.log(`   X-Forwarded-For: ${get('x-forwarded-for')} (Cursor backend server)`);
 		console.log(`   X-Real-IP: ${get('x-real-ip')}`);
 		console.log(`   Anthropic-Beta: ${get('anthropic-beta')}`);
 		console.log(`   URL: ${parsedUrl.pathname}${parsedUrl.search}`);

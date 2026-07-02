@@ -1,32 +1,35 @@
-import { existsSync } from 'node:fs';
-
-import { bin, install, Tunnel } from 'cloudflared';
+// Requires Tailscale installed, logged in, and Funnel enabled for this device.
+import { spawn } from 'node:child_process';
 
 const port = process.argv[2] ?? process.env.PORT ?? '4783';
 
-if (!existsSync(bin)) {
-	console.log('[tunnel] installing cloudflared...');
-	await install(bin);
-	console.log('[tunnel] cloudflared installed');
-}
-
-const tunnel = Tunnel.quick(`http://localhost:${port}`, {
-	'--config': '/dev/null',
-	'--edge-ip-version': '4'
+const child = spawn('tailscale', ['funnel', '--yes', String(port)], {
+	stdio: ['inherit', 'pipe', 'pipe']
 });
 
-tunnel.once('url', (url: string) => {
-	console.log(`[tunnel] URL: ${url}`);
-});
+const urlPattern = /https:\/\/[^\s]+\.ts\.net/i;
 
-tunnel.once('error', (error: Error) => {
+const printLines = (chunk: Buffer) => {
+	for (const line of chunk.toString().split('\n')) {
+		if (line.length === 0) {
+			continue;
+		}
+		const match = urlPattern.exec(line);
+		console.log(match ? `[tunnel] URL: ${match[0]}` : `[tunnel] ${line}`);
+	}
+};
+
+child.stdout.on('data', printLines);
+child.stderr.on('data', printLines);
+
+child.on('error', (error: Error) => {
 	console.error(`[tunnel] error: ${error.message}`);
 	process.exit(1);
 });
 
-tunnel.once('exit', (code: number | null) => {
-	if (code !== 0) {
+child.on('exit', (code: number | null) => {
+	if (code !== null && code !== 0) {
 		console.error(`[tunnel] exited with code ${code}`);
-		process.exit(code ?? 1);
+		process.exit(code);
 	}
 });

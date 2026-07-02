@@ -11,7 +11,7 @@ const store = getTunnelStore();
 
 const statusLabel: Record<string, string> = {
 	stopped: 'Stopped',
-	installing: 'Downloading cloudflared...',
+	installing: 'Checking Tailscale...',
 	starting: 'Starting...',
 	running: 'Running',
 	error: 'Error'
@@ -45,7 +45,7 @@ function handleKeyFixChange(event: Event): void {
 
 <div class="card preset-tonal-surface border border-surface-700/30 p-5 space-y-4">
 	<div class="flex items-center justify-between">
-		<p class="text-sm font-semibold">Cloudflare Tunnel</p>
+		<p class="text-sm font-semibold">Tailscale Funnel</p>
 		<div class="flex items-center gap-2">
 			<span class="size-2 rounded-full {statusDotClass[store.tunnel.status] ?? 'bg-surface-400'}"></span>
 			<span class="text-xs text-surface-400">{statusLabel[store.tunnel.status] ?? store.tunnel.status}</span>
@@ -67,7 +67,8 @@ function handleKeyFixChange(event: Event): void {
 			<div class="text-xs text-surface-400 space-y-1">
 				<p>Paste this URL into Cursor Settings → Models → OpenAI API Base URL.</p>
 				<p>In the API Key field paste the key from Server Configuration below (or leave empty if no key is set).</p>
-				<p class="text-surface-500">The URL changes on each restart.</p>
+				<p class="text-surface-500">This URL is stable for your machine.</p>
+				<p class="text-surface-500">Requires Tailscale installed, signed in, with Funnel enabled for your tailnet.</p>
 			</div>
 		</div>
 	{/if}

@@ -7,9 +7,6 @@
 		"lint": "eslint .",
 		"lint:fix": "eslint . --fix"
 	},
-	"dependencies": {
-		"cloudflared": "~0.7.1"
-	},
 	"devDependencies": {
 		"@types/node": "~22.15.35",
 		"@ungate/dev-kit": "workspace:*",

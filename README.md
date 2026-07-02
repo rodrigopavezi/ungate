@@ -32,7 +32,7 @@ Cursor also has a bug where `OpenAI API Key` turns itself off in settings every 
 sequenceDiagram
   participant U as Chat
   participant B as Cursor backend
-  participant C as Cloudflare tunnel
+  participant C as Tailscale Funnel
   participant D as Ungate proxy
   participant P as Provider API
 
@@ -77,6 +77,7 @@ sequenceDiagram
 - Cursor with custom OpenAI provider support enabled.
 - System Node.js installed on the machine. Ungate starts its local API through the system Node runtime.
 - Outbound internet access for OAuth and provider APIs.
+- Tailscale installed and signed in, with Funnel enabled for your tailnet (MagicDNS + HTTPS certificates). See https://tailscale.com/kb/1223/funnel
 - A reachable public tunnel URL because Cursor backend cannot call `localhost`.
 
 ## Installation

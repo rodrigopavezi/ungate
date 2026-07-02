@@ -1,33 +1,51 @@
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
-import * as os from 'node:os';
-import * as path from 'node:path';
-
-import { bin, install, use, Tunnel } from 'cloudflared';
 
 import { RuntimeStateStore } from './runtime-state';
 import { config } from './runtime-state/config';
 
 import type { LogEntry, TunnelState } from '@ungate/shared/frontend';
 
-const CLOUDFLARED_BIN_DIR = path.join(os.homedir(), '.ungate', 'bin');
+const FUNNEL_URL_TIMEOUT_MS = 15000;
+const URL_RE = /(https:\/\/[^\s]+?\.ts\.net)\/?/i;
 
-function getCloudflaredBinPath(): string {
-	return path.join(CLOUDFLARED_BIN_DIR, process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared');
-}
+function resolveTailscaleBinary(): string {
+	const override = process.env.UNGATE_TAILSCALE_BIN;
 
-function getCloudflaredLegacyBinPath(): string {
-	return path.join(CLOUDFLARED_BIN_DIR, 'cloudflared');
-}
+	if (override && fs.existsSync(override)) {
+		return override;
+	}
 
-function getCloudflaredConfigArg(): string {
-	return process.platform === 'win32' ? 'NUL' : '/dev/null';
+	let candidates: string[];
+
+	if (process.platform === 'darwin') {
+		candidates = [
+			'/usr/local/bin/tailscale',
+			'/opt/homebrew/bin/tailscale',
+			'/Applications/Tailscale.app/Contents/MacOS/Tailscale'
+		];
+	} else if (process.platform === 'win32') {
+		candidates = ['C:\\Program Files\\Tailscale\\tailscale.exe', 'C:\\Program Files (x86)\\Tailscale\\tailscale.exe'];
+	} else {
+		candidates = ['/usr/bin/tailscale', '/usr/local/bin/tailscale'];
+	}
+
+	for (const candidate of candidates) {
+		if (fs.existsSync(candidate)) {
+			return candidate;
+		}
+	}
+
+	return 'tailscale';
 }
 
 export class TunnelManager {
-	private tunnel: Tunnel | null = null;
+	private funnel: ChildProcess | null = null;
 	private state: TunnelState = { status: 'stopped', url: null, error: null };
 	private readonly windowId: string;
 	private autoStopTimer: NodeJS.Timeout | null = null;
+	private urlTimeout: NodeJS.Timeout | null = null;
+	private urlEmitted = false;
 
 	constructor(
 		windowId: string,
@@ -47,20 +65,23 @@ export class TunnelManager {
 			return;
 		}
 
-		if (this.tunnel) {
-			this.tunnel.stop();
-			this.tunnel = null;
+		if (this.funnel) {
+			this.funnel.kill();
+			this.funnel = null;
 		}
 
 		this.setState({ status: 'starting', url: null, error: null });
 
-		await this.ensureBinary();
+		const check = await this.preflight();
 
-		if (this.state.status === 'error') {
+		if (!check.ok) {
+			this.onLog({ timestamp: Date.now(), level: 'error', message: check.error });
+			this.setState({ status: 'error', url: null, error: check.error });
+
 			return;
 		}
 
-		this.spawnTunnel(port);
+		this.spawnFunnel(port, check.dnsName);
 		this.scheduleAutoStop();
 	}
 
@@ -70,9 +91,14 @@ export class TunnelManager {
 			this.autoStopTimer = null;
 		}
 
-		if (this.tunnel) {
-			this.tunnel.stop();
-			this.tunnel = null;
+		if (this.urlTimeout) {
+			clearTimeout(this.urlTimeout);
+			this.urlTimeout = null;
+		}
+
+		if (this.funnel) {
+			this.funnel.kill();
+			this.funnel = null;
 		}
 
 		this.setState({ status: 'stopped', url: null, error: null });
@@ -83,97 +109,130 @@ export class TunnelManager {
 		await this.start(port);
 	}
 
-	private async ensureBinary(): Promise<void> {
-		const devBinExists = fs.existsSync(bin);
-		const userBinPath = this.resolveUserBinaryPath();
+	private async preflight(): Promise<{ ok: true; dnsName: string | null } | { ok: false; error: string }> {
+		const binary = resolveTailscaleBinary();
 
-		if (devBinExists) {
-			return;
+		const result = await new Promise<{ err: NodeJS.ErrnoException | null; stdout: string }>((resolve) => {
+			execFile(binary, ['status', '--json'], (err, out) => {
+				resolve({ err: err as NodeJS.ErrnoException | null, stdout: out ?? '' });
+			});
+		});
+
+		if (result.err) {
+			if (result.err.code === 'ENOENT') {
+				return {
+					ok: false,
+					error:
+						'Tailscale CLI not found. Install Tailscale (https://tailscale.com/download), sign in, and enable Funnel for your tailnet.'
+				};
+			}
+
+			return { ok: false, error: `Failed to query Tailscale status: ${result.err.message}` };
 		}
 
-		if (userBinPath) {
-			use(userBinPath);
+		const stdout = result.stdout;
 
-			return;
-		}
-
-		this.setState({ status: 'installing', url: null, error: null });
-		this.onLog({ timestamp: Date.now(), level: 'info', message: 'Downloading cloudflared binary...' });
+		let parsed: { BackendState?: string; Self?: { DNSName?: string } };
 
 		try {
-			fs.mkdirSync(CLOUDFLARED_BIN_DIR, { recursive: true });
-			const installPath = getCloudflaredBinPath();
-			const installedPath = await install(installPath);
-
-			use(installedPath);
-			this.onLog({ timestamp: Date.now(), level: 'info', message: 'cloudflared installed successfully' });
-			this.setState({ status: 'starting', url: null, error: null });
+			parsed = JSON.parse(stdout);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			this.onLog({ timestamp: Date.now(), level: 'error', message: `Failed to install cloudflared: ${message}` });
-			this.setState({ status: 'error', url: null, error: `Install failed: ${message}` });
+
+			return { ok: false, error: `Failed to query Tailscale status: ${message}` };
 		}
+
+		const backendState = parsed.BackendState;
+
+		if (backendState !== 'Running') {
+			return {
+				ok: false,
+				error: `Tailscale is not connected (state: ${backendState}). Run \`tailscale up\` and try again.`
+			};
+		}
+
+		const rawDnsName = parsed.Self?.DNSName ?? null;
+		const dnsName = rawDnsName ? rawDnsName.replace(/\.$/, '') : null;
+
+		return { ok: true, dnsName };
 	}
 
-	private resolveUserBinaryPath(): string | null {
-		const binPath = getCloudflaredBinPath();
+	private spawnFunnel(port: number, dnsName: string | null): void {
+		this.urlEmitted = false;
 
-		if (fs.existsSync(binPath)) {
-			return binPath;
-		}
+		const child = spawn(resolveTailscaleBinary(), ['funnel', '--yes', String(port)]);
+		this.funnel = child;
 
-		const legacyPath = getCloudflaredLegacyBinPath();
-
-		if (process.platform === 'win32' && fs.existsSync(legacyPath)) {
-			fs.renameSync(legacyPath, binPath);
-
-			return binPath;
-		}
-
-		return null;
-	}
-
-	private spawnTunnel(port: number): void {
-		const t = Tunnel.quick(`http://localhost:${port}`, {
-			'--config': getCloudflaredConfigArg(),
-			'--edge-ip-version': '4'
-		});
-		this.tunnel = t;
-
-		t.on('url', (url) => {
-			this.onLog({ timestamp: Date.now(), level: 'info', message: `Tunnel URL: ${url}` });
+		const emitUrl = (url: string): void => {
+			this.urlEmitted = true;
 			this.setState({ status: 'running', url, error: null });
+			this.onLog({ timestamp: Date.now(), level: 'info', message: `Funnel URL: ${url}` });
 			this.scheduleAutoStop();
-		});
 
-		t.on('stderr', (data) => {
-			const lines = data.split('\n').filter((l) => l.trim());
+			if (this.urlTimeout) {
+				clearTimeout(this.urlTimeout);
+				this.urlTimeout = null;
+			}
+		};
+
+		const handleChunk = (data: Buffer): void => {
+			const lines = data
+				.toString()
+				.split('\n')
+				.map((line) => line.trim())
+				.filter((line) => line);
 
 			for (const line of lines) {
 				this.onLog({ timestamp: Date.now(), level: 'info', message: line });
-			}
-		});
 
-		t.on('error', (err) => {
+				if (this.urlEmitted) {
+					continue;
+				}
+
+				const match = URL_RE.exec(line);
+
+				if (match) {
+					emitUrl(match[1].replace(/\/$/, ''));
+				}
+			}
+		};
+
+		child.stdout?.on('data', handleChunk);
+		child.stderr?.on('data', handleChunk);
+
+		this.urlTimeout = setTimeout(() => {
+			this.urlTimeout = null;
+
+			if (!this.urlEmitted && this.funnel === child && child.exitCode === null && dnsName) {
+				emitUrl(`https://${dnsName}`);
+			}
+		}, FUNNEL_URL_TIMEOUT_MS);
+
+		child.on('error', (err) => {
 			const message = err.message;
-			this.onLog({ timestamp: Date.now(), level: 'error', message: `Tunnel error: ${message}` });
+			this.onLog({ timestamp: Date.now(), level: 'error', message: `Funnel error: ${message}` });
 			this.setState({ status: 'error', url: null, error: message });
 		});
 
-		t.on('exit', (code, signal) => {
-			this.onLog({ timestamp: Date.now(), level: 'warn', message: `Tunnel exited code=${code} signal=${signal}` });
+		child.on('exit', (code, signal) => {
+			this.onLog({ timestamp: Date.now(), level: 'warn', message: `Funnel exited code=${code} signal=${signal}` });
+
+			if (this.urlTimeout) {
+				clearTimeout(this.urlTimeout);
+				this.urlTimeout = null;
+			}
 
 			const wasStarting = this.state.status === 'starting';
 
 			if (this.state.status !== 'stopped') {
 				const next: TunnelState = wasStarting
-					? { status: 'error', url: null, error: `Process exited before tunnel was ready (code=${code})` }
+					? { status: 'error', url: null, error: `Tailscale funnel exited before it was ready (code=${code})` }
 					: { status: 'stopped', url: null, error: null };
 
 				this.setState(next);
 			}
 
-			this.tunnel = null;
+			this.funnel = null;
 		});
 	}
 
